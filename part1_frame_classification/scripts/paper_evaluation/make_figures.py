@@ -42,6 +42,7 @@ from part1_frame_classification.scripts.evaluation_plots import confusion_matric
 from part1_frame_classification.scripts.evaluation_plots import line_plot_2_panel as bar_plot
 from part1_frame_classification.scripts.evaluation_plots import precision_recall_scatter as pr_plot
 from part1_frame_classification.scripts.evaluation_plots import wfss_freq as wfss_plot
+from part1_frame_classification.scripts.paper_evaluation.common import default_out_dir
 
 ARCH = 'densenet'
 CLASSES = ['irrelevant', 'optimal', 'suboptimal']
@@ -149,10 +150,7 @@ def main():
     ap.add_argument('--frame_level', help='default: <out_dir>/frame_level.xlsx')
     args = ap.parse_args()
 
-    folder = args.out_dir
-    if not folder and args.networks:
-        stem = os.path.splitext(os.path.basename(args.networks))[0]
-        folder = os.path.join(os.path.dirname(os.path.abspath(args.networks)), 'paper_evaluation_' + stem)
+    folder = args.out_dir or (default_out_dir(args.networks) if args.networks else None)
     if not folder and not (args.main_comparison and args.frame_level):
         ap.error('give --out_dir or --networks (or both workbook paths)')
     main_wb = args.main_comparison or os.path.join(folder, 'main_comparison.xlsx')

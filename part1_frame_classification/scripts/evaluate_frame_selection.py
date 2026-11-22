@@ -17,6 +17,7 @@ from part1_frame_classification.src.models import get_finetune_resnet_model, get
     get_finetune_convnext_small, get_finetune_densenet121_gray
 from part1_frame_classification.scripts.calculate_wfss import  \
     calc_scan_wfss_accuracy, calc_top_k_scan_wfss_accuracy
+from part1_frame_classification.src import fetalclip
 from sklearn.metrics import confusion_matrix
 from openpyxl import Workbook
 
@@ -168,10 +169,14 @@ def get_top_k_indices(scores, k):
 
 def process_scans(scan_dir, model, model2, transform, val_scan_names, labels_df, threshold=0.0, device=None,
                   top_5 = True, rel_only = False, shortlist_size = DEFAULT_SHORTLIST_SIZE,
-                  topk_list = DEFAULT_TOPK_LIST):
+                  topk_list = DEFAULT_TOPK_LIST, embeddings_dir = None):
     """
     Apply inference and perform all evaluations
     Output 3 dataframes: one for top slices selection, ont with precision and recall and a total confusion matrix
+
+    With embeddings_dir (FetalCLIP heads), each scan's cached frame embeddings are the network input instead of
+    its frames. The encoder time recorded for the scan when its embeddings were computed is reported as
+    "encoder_time" and added to "inference_time", so the time covers encoder, heads and ranking.
 
     shortlist_size is the number of candidate frames the first network hands to the second one when top_5 is
     True. topk_list are the additional top-k frame selections to score besides the single best frame, which is
@@ -212,7 +217,11 @@ def process_scans(scan_dir, model, model2, transform, val_scan_names, labels_df,
             continue
 
         print('processing scan ' + scan_id)
-        frames_tensor = load_mha_frames(path, transform)
+        encoder_time = None
+        if embeddings_dir:
+            frames_tensor, encoder_time = fetalclip.load_scan_embeddings(embeddings_dir, scan_id)
+        else:
+            frames_tensor = load_mha_frames(path, transform)
         validate_scan_labels(scan_id, labels_df, len(frames_tensor))
         processed_scan_names.add(scan_id)
         start = time.perf_counter()
@@ -246,6 +255,8 @@ def process_scans(scan_dir, model, model2, transform, val_scan_names, labels_df,
 
         end = time.perf_counter()
         running_time = end-start
+        if encoder_time is not None:
+            running_time += encoder_time
         print(f"running time is: {running_time}")
         optimal_frames, suboptimal_frames = get_optimal_suboptimal(scan_id, labels_df)
         (gt, predictions, precision_opt_only, recall_opt_only, f1_opt_only, precision_opt_subopt, recall_opt_subopt,
@@ -284,6 +295,8 @@ def process_scans(scan_dir, model, model2, transform, val_scan_names, labels_df,
             scan_result[f"wfss_top{k}"] = wfss_score_top_k
             scan_result[f"accuracy_top{k}"] = accuracy_top_k
         scan_result["inference_time"] = running_time
+        if encoder_time is not None:
+            scan_result["encoder_time"] = encoder_time
         results.append(scan_result)
 
 
@@ -377,6 +390,10 @@ def get_model(model_name, args):
     elif model_name == "densenet":
         model = get_finetune_densenet121_gray(
             num_classes=args.num_classes, pretrained=True, device=device)
+    elif model_name == "fetalclip":
+        # linear head on cached FetalCLIP embeddings (--embeddings_dir); the encoder is not run here
+        embed_dim = int(fetalclip.read_metadata(args.embeddings_dir)['embed_dim'])
+        model = fetalclip.FetalCLIPHead(args.num_classes, embed_dim).to(device)
     else:
         print(f'model name {model_name} is not defined!')
         model = None
@@ -408,6 +425,9 @@ if __name__ == "__main__":
     parser.add_argument("--overwrite", type=str2bool, default='false',
                         help="overwrite an existing output file, moving the old one to previous_versions."
                              " When false an existing output file is kept and the evaluation is skipped")
+    parser.add_argument("--embeddings_dir", type=str, default=None,
+                        help="FetalCLIP embedding cache (fetalclip_embed.py); required for, and only used with,"
+                             " fetalclip heads")
 
 
 
@@ -441,6 +461,15 @@ if __name__ == "__main__":
         if 'model_name' in config:
             model_name = config['model_name']
         else: model_name = None
+    #FetalCLIP heads take cached embeddings as input, and only they do
+    if (model_name == 'fetalclip') != bool(args.embeddings_dir):
+        parser.error('--embeddings_dir is required for a fetalclip model and only valid for one '
+                     '(model_name in config.json: %s)' % model_name)
+    #a head is evaluated only on embeddings identical to those it was trained on
+    for head in ([args.model] + ([args.model2] if args.model2 else []) if model_name == 'fetalclip' else []):
+        mismatch = fetalclip.head_cache_mismatch(os.path.dirname(os.path.abspath(head)), args.embeddings_dir)
+        if mismatch:
+            parser.error(mismatch)
     model = get_model(model_name, args)
 
     if device == "cpu":
@@ -455,6 +484,9 @@ if __name__ == "__main__":
                 model2_name = config['model_name']
             else:
                 model2_name = 'Resnet'
+        if (model2_name == 'fetalclip') != (model_name == 'fetalclip'):
+            parser.error('the two networks must both be fetalclip heads or both not (%s, %s)'
+                         % (model_name, model2_name))
         model2 = get_model(model2_name, args)
         if device == "cpu":
             model2 = model2.float()
@@ -482,7 +514,8 @@ if __name__ == "__main__":
         os.makedirs(out_dir, exist_ok=True)
     df_results, df_precision_recall_res, df_cm = process_scans(args.scan_dir, model, model2, transform, val_scan_names, labels_df, device=device,
                                threshold = args.threshold, top_5=args.top5, rel_only = args.rel_only,
-                               shortlist_size = args.shortlist_size, topk_list = args.topk_list)
+                               shortlist_size = args.shortlist_size, topk_list = args.topk_list,
+                               embeddings_dir = args.embeddings_dir)
     with pd.ExcelWriter(args.output, engine="openpyxl") as writer:
         df_results.to_excel(writer, sheet_name="top1-5", index=False)
         df_precision_recall_res.to_excel(writer, sheet_name="precision_recall", index=False)

@@ -52,6 +52,11 @@ from collections import OrderedDict
 import numpy as np
 import pandas as pd
 
+if __package__ in (None, ''):
+    sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                     os.pardir, os.pardir, os.pardir)))
+from part1_frame_classification.scripts.paper_evaluation.common import default_out_dir
+
 B = 100000
 SEED = 20260908
 ALPHA = 0.01
@@ -316,13 +321,9 @@ def main():
 
     workbook = args.workbook
     if not workbook:
-        if args.out_dir:
-            folder = args.out_dir
-        elif args.networks:
-            stem = os.path.splitext(os.path.basename(args.networks))[0]
-            folder = os.path.join(os.path.dirname(os.path.abspath(args.networks)), 'paper_evaluation_' + stem)
-        else:
+        if not (args.out_dir or args.networks):
             ap.error('give --workbook, --out_dir or --networks')
+        folder = args.out_dir or default_out_dir(args.networks)
         workbook = os.path.join(folder, 'main_comparison.xlsx')
     if not os.path.exists(workbook):
         say('ERROR: %s not found (run the main comparison first)' % workbook)

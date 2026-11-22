@@ -63,9 +63,14 @@ DEFAULT_SUBOPT_LIST = GPU_OUT + '/subopt_cases.txt'
 SUBJECT_DISJOINT_TABLE = 'subject_disjoint_manifest.csv'
 SUBJECT_DISJOINT_RESULTS = '/home/bella/Academy/Self_operated_US/results/subject_level_eval'
 
-ARCHS = ('densenet', 'efficientnet', 'resnet', 'convnext')        # the Supplement's order
+ARCHS = ('densenet', 'efficientnet', 'resnet', 'convnext')        # the Supplement's order; the default
+# backbones evaluated on request only: linear heads on cached FetalCLIP embeddings (fetalclip_embed.py and
+# fetalclip_train_heads.py), listed in their own networks table
+EXTRA_ARCHS = ('fetalclip',)
+ALL_ARCHS = ARCHS + EXTRA_ARCHS
 ARCH_LABEL = {'densenet': 'DenseNet', 'efficientnet': 'EfficientNet', 'resnet': 'ResNet',
-              'convnext': 'ConvNeXt'}
+              'convnext': 'ConvNeXt', 'fetalclip': 'FetalCLIP (frozen)'}
+DEFAULT_FETALCLIP_EMBEDDINGS = GPU_OUT + '/fetalclip_embeddings'
 FOLDS = (0, 1, 2, 3, 4)
 COHORTS = ('opt', 'subopt')
 COHORT_LABEL = {'opt': 'Optimal-included', 'subopt': 'Suboptimal-only'}
@@ -102,7 +107,8 @@ def shortlist_method(k):
 
 # rough per-scan inference seconds, plus reading the .mha; used only for the time estimate
 # printed before running
-SECONDS_PER_SCAN = {'densenet': 3.0, 'resnet': 2.4, 'efficientnet': 2.6, 'convnext': 8.7}
+SECONDS_PER_SCAN = {'densenet': 3.0, 'resnet': 2.4, 'efficientnet': 2.6, 'convnext': 8.7,
+                    'fetalclip': 0.2}         # heads on cached embeddings; the encoder ran once beforehand
 LOAD_SECONDS = 1.0
 
 Job = namedtuple('Job', 'method arch fold cohort first_run second_run owner_run output')
@@ -127,8 +133,10 @@ def add_common_args(ap, default_archs):
     ap.add_argument('--log_dir', default=DEFAULT_LOG_DIR, help='folder holding the run folders')
     ap.add_argument('--out_dir', default=None,
                     help='where the summary workbooks go (default: see default_out_dir in common.py)')
-    ap.add_argument('--archs', nargs='+', default=list(default_archs), choices=ARCHS,
+    ap.add_argument('--archs', nargs='+', default=list(default_archs), choices=ALL_ARCHS,
                     help='backbones to include (default: %s)' % ' '.join(default_archs))
+    ap.add_argument('--fetalclip_embeddings', default=DEFAULT_FETALCLIP_EMBEDDINGS,
+                    help='FetalCLIP embedding cache, used for fetalclip heads only (default: %(default)s)')
     ap.add_argument('--scan_dir', default=DEFAULT_SCAN_DIR, help='folder of the full .mha scans')
     ap.add_argument('--labels_path', default=DEFAULT_LABELS,
                     help='frame-level labels CSV with EVERY frame (Filename, Frame, Label)')
@@ -190,7 +198,7 @@ def load_networks(path):
         for i, row in enumerate(reader, start=2):
             arch, net = row['arch'].strip().lower(), row['network'].strip().lower()
             run, fold = row['run_dir'].strip(), row['fold'].strip()
-            if arch not in ARCHS or net not in NETWORK_TYPES or not fold.isdigit() or not run:
+            if arch not in ALL_ARCHS or net not in NETWORK_TYPES or not fold.isdigit() or not run:
                 raise SystemExit('%s line %d: not a valid row: %s' % (path, i, dict(row)))
             key = (arch, net, int(fold))
             if key in table and table[key] != run:
@@ -427,6 +435,8 @@ def evaluator_command(args, job, cohort_list):
            '--overwrite', 'true' if args.overwrite else 'false']
     if m.second:
         cmd[5:5] = ['--model2', os.path.join(args.log_dir, str(job.second_run), 'model.pt')]
+    if job.arch == 'fetalclip':
+        cmd += ['--embeddings_dir', args.fetalclip_embeddings]
     return cmd
 
 
@@ -442,6 +452,10 @@ def run_jobs(args, section, jobs, configs, expected):
             raise SystemExit('%s not found: %s' % (what, p))
 
     todo = [j for j in jobs if j.output and (args.overwrite or not os.path.exists(j.output))]
+    if any(j.arch == 'fetalclip' for j in todo) and not os.path.exists(
+            os.path.join(args.fetalclip_embeddings, 'metadata.json')):
+        raise SystemExit('FetalCLIP embedding cache not found: %s (run fetalclip_embed.py, or give '
+                         '--fetalclip_embeddings)' % args.fetalclip_embeddings)
     est = 0.0
     for j in todo:
         if j.cohort == 'subopt':

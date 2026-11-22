@@ -9,7 +9,7 @@ Run the evaluation sections of the paper, in order, for one set of trained netwo
   backbones         Supplement ablation tables, four backbones
 
 Each section runs only the evaluations whose prediction files are missing, then writes its workbook
-(by default to paper_evaluation_<networks table name>/ next to the networks table). A section that fails
+(default folder: see default_out_dir in common.py). A section that fails
 does not stop the next one, except that statistics and figures are skipped when a section whose
 workbook they read failed in the same run. The script exits with status 1 at the end if any section
 failed. Running it again continues where it stopped.
@@ -30,6 +30,11 @@ Usage, from the repository root (default paths are set at the top of this script
   # backbone tables, once the other backbones are trained (--backbones selects a subset)
   nohup python part1_frame_classification/scripts/paper_evaluation/run_paper_evaluation.py \
       --sections backbones > <output folder>/eval_backbones.log 2>&1 &
+
+  # FetalCLIP heads (after fetalclip_embed.py and fetalclip_train_heads.py), from their own table
+  python part1_frame_classification/scripts/paper_evaluation/run_paper_evaluation.py \
+      --sections backbones --backbones fetalclip --log_dir <output folder>/network_fetalclip \
+      --networks <output folder>/network_fetalclip/fetalclip_manifest.csv
 
   # the reference networks in published_networks.csv (trained on per-scan splits that share
   # subjects, so the overlap is listed in the checks sheet instead of stopping the run)
@@ -66,8 +71,10 @@ def main():
     parser = argparse.ArgumentParser(description='Run the evaluation sections of the paper, in order.')
     parser.add_argument('--sections', nargs='+', default=SECTIONS, choices=SECTIONS,
                         help='default: all of them')
-    parser.add_argument('--backbones', nargs='+', default=ARCHS, choices=ARCHS,
-                        help='backbones in the backbones section; default: all four')
+    parser.add_argument('--backbones', nargs='+', default=ARCHS, choices=ARCHS + ['fetalclip'],
+                        help='backbones in the backbones section; default: the four CNNs. fetalclip (heads on '
+                             'cached FetalCLIP embeddings) needs its own --networks and --log_dir')
+    parser.add_argument('--fetalclip_embeddings', help='FetalCLIP embedding cache; default: <out>/fetalclip_embeddings')
     parser.add_argument('--dry_run', action='store_true',
                         help='run the checks and print what would be evaluated, with a time estimate')
     parser.add_argument('--summarize_only', action='store_true',
@@ -80,7 +87,7 @@ def main():
                              'default: %(default)s')
     parser.add_argument('--networks', help='networks table; default: <log_dir>/subject_disjoint_manifest.csv')
     parser.add_argument('--log_dir', help='folder with the run folders; default: <out>/network')
-    parser.add_argument('--out_dir', help='where the workbooks go; default: next to the networks table')
+    parser.add_argument('--out_dir', help='where the workbooks go; default: see default_out_dir in common.py')
     parser.add_argument('--scan_dir', default=GPU_SCANS, help='the .mha scans; default: %(default)s')
     parser.add_argument('--labels_path', help='frame labels; default: <out>/labels.csv')
     parser.add_argument('--subopt_list', help='the 113 Suboptimal-only scans; default: <out>/subopt_cases.txt')
@@ -101,6 +108,7 @@ def main():
 
     common = ['--networks', networks, '--log_dir', log_dir, '--scan_dir', args.scan_dir,
               '--labels_path', labels, '--subopt_list', subopt_list, '--subject_csv', subject_csv,
+              '--fetalclip_embeddings', args.fetalclip_embeddings or os.path.join(args.out, 'fetalclip_embeddings'),
               '--python', sys.executable]
     if args.out_dir:
         common += ['--out_dir', args.out_dir]

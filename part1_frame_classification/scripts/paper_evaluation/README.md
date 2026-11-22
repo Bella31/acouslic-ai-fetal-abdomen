@@ -97,9 +97,12 @@ used by the main comparison, the frame-level table and the backbone table. An ex
 not recomputed unless `--overwrite` is passed, in which case the evaluator moves the existing file
 to `previous_versions/`.
 
-Workbooks go to `--out_dir`, by default `paper_evaluation_<networks table name>/` next to the
-networks table. A workbook that already exists is moved to `previous_versions/` first. Per-run
-logs are kept under `logs/`.
+Workbooks go to `--out_dir`. By default, the workbooks of the subject-disjoint networks
+(`subject_disjoint_manifest.csv`) go to the folder set in `SUBJECT_DISJOINT_RESULTS` in `common.py`,
+and those of any other networks table to `paper_evaluation_<networks table name>/` next to that table,
+so the results of different sets of networks never share a folder. Statistics and figures read the
+workbooks from the same folder. A workbook that already exists is moved to `previous_versions/`
+first. Per-run logs are kept under `logs/`.
 
 Numbers are averaged over the scans of each fold model, then over the five models. SDs are taken
 over the five fold means. The frame-level Optimal-included values come from confusion matrices
@@ -131,3 +134,28 @@ e.g. `python -m part1_frame_classification.scripts.paper_evaluation.evaluate_sho
 
 Approximate inference time per scan: about 3 s for DenseNet, ResNet and EfficientNet, and 9 s for
 ConvNeXt. Each fold model sees 28 Optimal-included and 113 Suboptimal-only scans.
+
+## FetalCLIP backbone (frozen encoder, linear heads)
+
+An optional fifth backbone: the FetalCLIP image encoder, frozen, with linear heads for RelNet, OptNet and
+Opt-only trained on its embeddings. The heads use the same fold folders, labels, class mapping, training
+function and settings as the CNNs; their input is the cached embedding, so there is no image augmentation.
+The encoder runs once over all frames (`part1_frame_classification/src/fetalclip.py` describes the
+preprocessing and the cache).
+
+```bash
+# 1. short benchmark and consistency checks (writes <out>/fetalclip_embeddings_smoke/smoke_report.json)
+python -m part1_frame_classification.scripts.fetalclip_embed --smoke
+# 2. embeddings of the training/validation frames and of every evaluated scan
+python -m part1_frame_classification.scripts.fetalclip_embed
+# 3. the 15 heads, in <out>/network_fetalclip with their own fetalclip_manifest.csv
+python -m part1_frame_classification.scripts.fetalclip_train_heads
+# 4. evaluation, from that table
+python part1_frame_classification/scripts/paper_evaluation/run_paper_evaluation.py --sections backbones \
+    --backbones fetalclip --log_dir <out>/network_fetalclip --networks <out>/network_fetalclip/fetalclip_manifest.csv
+```
+
+The FetalCLIP runs never write to the CNN run folders or manifest. In the predictions files,
+`encoder_time` is the encoder time per scan measured when the embeddings were computed, and
+`inference_time` includes it, so it is comparable with the CNNs' time (network and ranking, after the scan
+is loaded). Requires `open_clip_torch` and `huggingface_hub`; the weights (CC BY-NC 4.0) are downloaded once.
