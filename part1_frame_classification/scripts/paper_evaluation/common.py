@@ -59,6 +59,9 @@ DEFAULT_SCAN_DIR = ('/media/bella/8A1D-C0A6/Academy/Home_ultrasound/acouslic-ai-
                     'stacked_fetal_ultrasound')
 DEFAULT_LABELS = GPU_OUT + '/labels.csv'
 DEFAULT_SUBOPT_LIST = GPU_OUT + '/subopt_cases.txt'
+# workbooks, figures and evaluation logs of the networks in the subject-disjoint manifest
+SUBJECT_DISJOINT_TABLE = 'subject_disjoint_manifest.csv'
+SUBJECT_DISJOINT_RESULTS = '/home/bella/Academy/Self_operated_US/results/subject_level_eval'
 
 ARCHS = ('densenet', 'efficientnet', 'resnet', 'convnext')        # the Supplement's order
 ARCH_LABEL = {'densenet': 'DenseNet', 'efficientnet': 'EfficientNet', 'resnet': 'ResNet',
@@ -123,8 +126,7 @@ def add_common_args(ap, default_archs):
                          'train_subject_disjoint.py, or published_networks.csv')
     ap.add_argument('--log_dir', default=DEFAULT_LOG_DIR, help='folder holding the run folders')
     ap.add_argument('--out_dir', default=None,
-                    help='where the summary workbooks go (default: <folder of --networks>/'
-                         'paper_evaluation_<name of --networks>)')
+                    help='where the summary workbooks go (default: see default_out_dir in common.py)')
     ap.add_argument('--archs', nargs='+', default=list(default_archs), choices=ARCHS,
                     help='backbones to include (default: %s)' % ' '.join(default_archs))
     ap.add_argument('--scan_dir', default=DEFAULT_SCAN_DIR, help='folder of the full .mha scans')
@@ -158,11 +160,18 @@ def add_common_args(ap, default_archs):
     return ap
 
 
+def default_out_dir(networks):
+    """Workbook folder when --out_dir is not given: SUBJECT_DISJOINT_RESULTS for the subject-disjoint
+    manifest, and paper_evaluation_<table name>/ next to any other networks table, so the results of
+    different sets of networks never share a folder."""
+    if os.path.basename(networks) == SUBJECT_DISJOINT_TABLE:
+        return SUBJECT_DISJOINT_RESULTS
+    stem = os.path.splitext(os.path.basename(networks))[0]
+    return os.path.join(os.path.dirname(os.path.abspath(networks)), 'paper_evaluation_' + stem)
+
+
 def resolve_out_dir(args):
-    if args.out_dir:
-        return args.out_dir
-    stem = os.path.splitext(os.path.basename(args.networks))[0]
-    return os.path.join(os.path.dirname(os.path.abspath(args.networks)), 'paper_evaluation_' + stem)
+    return args.out_dir or default_out_dir(args.networks)
 
 
 # --------------------------------------------------------------------------- networks table ---
