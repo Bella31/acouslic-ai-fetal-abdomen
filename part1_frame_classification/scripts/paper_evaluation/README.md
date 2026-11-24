@@ -137,9 +137,10 @@ ConvNeXt. Each fold model sees 28 Optimal-included and 113 Suboptimal-only scans
 
 ## FetalCLIP backbone (frozen encoder, linear heads)
 
-An optional fifth backbone: the FetalCLIP image encoder, frozen, with linear heads for RelNet, OptNet and
-Opt-only trained on its embeddings. The heads use the same fold folders, labels, class mapping, training
-function and settings as the CNNs; their input is the cached embedding, so there is no image augmentation.
+An optional fifth backbone: the FetalCLIP image encoder, frozen, with linear heads for RelNet, OptNet,
+Opt-only and Three-class trained on its embeddings. The heads use the same fold folders, labels, class
+mapping, training function and settings as the CNNs (Three-class: the loss recorded by the CNN three-class
+networks); their input is the cached embedding, so there is no image augmentation.
 The encoder runs once over all frames (`part1_frame_classification/src/fetalclip.py` describes the
 preprocessing and the cache).
 
@@ -148,11 +149,15 @@ preprocessing and the cache).
 python -m part1_frame_classification.scripts.fetalclip_embed --smoke
 # 2. embeddings of the training/validation frames and of every evaluated scan
 python -m part1_frame_classification.scripts.fetalclip_embed
-# 3. the 15 heads, in <out>/network_fetalclip with their own fetalclip_manifest.csv
+# 3. the 20 heads, in <out>/network_fetalclip with their own fetalclip_manifest.csv
 python -m part1_frame_classification.scripts.fetalclip_train_heads
-# 4. evaluation, from that table
+# 4. evaluation, from that table: the backbone table (One-step, Opt-only, Two-step)
 python part1_frame_classification/scripts/paper_evaluation/run_paper_evaluation.py --sections backbones \
     --backbones fetalclip --log_dir <out>/network_fetalclip --networks <out>/network_fetalclip/fetalclip_manifest.csv
+# 5. all five methods of the main comparison, Three-class included (reuses the predictions of step 4)
+python -m part1_frame_classification.scripts.paper_evaluation.evaluate_main_comparison --archs fetalclip \
+    --log_dir <out>/network_fetalclip --networks <out>/network_fetalclip/fetalclip_manifest.csv \
+    --subject_csv <out>/fetal_abdominal_circumferences_per_sweep.csv
 ```
 
 The FetalCLIP runs never write to the CNN run folders or manifest. In the predictions files,
