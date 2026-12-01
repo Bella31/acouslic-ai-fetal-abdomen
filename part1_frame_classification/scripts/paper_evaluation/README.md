@@ -12,7 +12,7 @@ to one Excel workbook.
 | `make_figures.py` | Fig. 2, Fig. 3, Fig. S1 (three-class confusion matrices), Fig. S2 (WFSS distributions), drawn with the plotting functions in `evaluation_plots/` from `main_comparison.xlsx` and `frame_level.xlsx`; requires pandas >= 0.25 | `figures/` |
 | `evaluate_shortlist_size.py` | Shortlist size K = 3, 5, 10: coverage, top-1/3, WFSS@1/3 (Table 2) | `shortlist_size.xlsx` |
 | `evaluate_backbones.py` | Backbone ablation: One-step, Opt-only and Two-step on DenseNet, EfficientNet, ResNet, ConvNeXt (Supplement tables) | `backbones.xlsx` |
-| `qualitative_examples.py` | Qualitative examples: outcome categories of the DenseNet One-step, Two-step and Opt-only top-1 selections, Two-step failures split by stage (no target frame in the shortlist, or not ranked first), and one randomly drawn example per category | `qualitative/qualitative_examples.xlsx` |
+| `qualitative_examples.py` | Qualitative examples: outcome categories of the DenseNet One-step, Two-step and Opt-only top-1 selections, Two-step failures split by stage (no target frame in the shortlist, or not ranked first), and one randomly drawn example per category (`--draw B=3` takes the third scan of category B's draw order instead of the first) | `qualitative/qualitative_examples.xlsx` |
 | `make_qualitative_figure.py` | Fig. S3: the selected frames of those examples next to an annotated reference frame, after checking each frame's annotation against `main_comparison.xlsx`; reads the scans and the predictions files | `qualitative/` |
 | `run_paper_evaluation.py` | runs the sections in order | |
 
@@ -130,7 +130,9 @@ python part1_frame_classification/scripts/paper_evaluation/run_paper_evaluation.
 
 # qualitative examples figure, after the main comparison (needs the scans and its predictions files, no GPU)
 python -m part1_frame_classification.scripts.paper_evaluation.make_qualitative_figure \
-    --networks <subject_disjoint_manifest.csv> --out_dir <folder with main_comparison.xlsx>
+    --networks <subject_disjoint_manifest.csv> --out_dir <folder with main_comparison.xlsx> [--draw B=3]
+# a variant next to the current figure: --tag B3_preview writes FigureS3_B3_preview.pdf/.png and
+# qualitative_figure_panels_B3_preview.xlsx, and leaves FigureS3.* in place
 ```
 
 `--help` lists the paths; default paths are set at the top of `run_paper_evaluation.py` and

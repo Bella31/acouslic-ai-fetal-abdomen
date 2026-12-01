@@ -18,9 +18,11 @@ The counts sheet also splits the Two-step failures into those with no target fra
 those with a target frame in the shortlist that OptNet did not rank first.
 
 Draw: the candidates of a category, sorted by scan and fold, are permuted with numpy RandomState(SEED); the
-first one is the example. The whole order is kept (sheet draw_order), so a replacement is the next one.
+first one is the example. The whole order is kept (sheet draw_order). --draw B=3 takes the third scan of
+category B's order as its example instead; the draw column of the examples sheet gives the position used.
+The order itself does not depend on --draw.
 
-    python -m part1_frame_classification.scripts.paper_evaluation.qualitative_examples --out_dir <folder>
+    python -m part1_frame_classification.scripts.paper_evaluation.qualitative_examples --out_dir <folder> [--draw B=3]
 
 Writes qualitative/qualitative_examples.xlsx in --out_dir (sheets counts, examples, draw_order); existing
 files in qualitative/ are moved to qualitative/previous_versions/ first. make_qualitative_figure.py runs the
@@ -30,6 +32,7 @@ same selection before drawing.
 import argparse
 import glob
 import os
+import re
 import shutil
 import sys
 import time
@@ -59,8 +62,25 @@ def _wide(d, cohort, value):
     return t.reset_index().sort_values(['scan', 'fold']).reset_index(drop=True)
 
 
-def select(main_workbook):
-    """(counts, examples, draw_order) DataFrames for the categories above."""
+def parse_draws(values):
+    """{'B': 3} from ['B=3']: the position in a category's draw order to use as its example."""
+    draws = {}
+    for v in values or []:
+        m = re.match(r'^([A-Z])=(\d+)$', v.strip())
+        if not m or m.group(1) in draws:
+            raise SystemExit('--draw expects CATEGORY=POSITION, once per category, e.g. B=3; got %r' % v)
+        draws[m.group(1)] = int(m.group(2))
+    return draws
+
+
+def select(main_workbook, draws=None):
+    """(counts, examples, draw_order) DataFrames for the categories above.
+
+    draws: {category: position in its draw order} for examples other than the first; default 1."""
+    draws = draws or {}
+    unknown = sorted(set(draws) - set(CATEGORY_COHORT))
+    if unknown:
+        raise SystemExit('--draw: unknown category %s (categories: %s)' % (', '.join(unknown), ''.join(CATEGORY_COHORT)))
     if not os.path.exists(main_workbook):
         raise SystemExit('main comparison workbook not found: %s (give --out_dir or --main_comparison)'
                          % main_workbook)
@@ -110,6 +130,9 @@ def select(main_workbook):
         cand = table[mask].reset_index(drop=True)
         if len(cand) == 0:
             raise SystemExit('category %s has no scans' % key)
+        pick = draws.get(key, 1)
+        if not 1 <= pick <= len(cand):
+            raise SystemExit('--draw %s=%d: category %s has %d scans' % (key, pick, key, len(cand)))
         for rank, i in enumerate(rng.permutation(len(cand))):
             r = cand.iloc[i]
             row = [key, rank + 1, r['scan'], r['subject_id'], int(r['fold'])]
@@ -117,16 +140,18 @@ def select(main_workbook):
                 v = float(r[m])
                 row.append(WFSS_NAMES[round(v, 1)] if table is opt else ('suboptimal' if v == 1 else 'irrelevant'))
             order.append(row)
-            if rank == 0:
+            if rank + 1 == pick:
                 examples.append(row)
     return counts, pd.DataFrame(examples, columns=cols), pd.DataFrame(order, columns=cols)
 
 
-def prepare_folder(folder):
-    """Create folder; move the files already in it to previous_versions/<time>/."""
+def prepare_folder(folder, names=None):
+    """Create folder; move the files already in it to previous_versions/<time>/ (only the files named in
+    names, if given)."""
     if not os.path.isdir(folder):
         os.makedirs(folder)
-    old = [f for f in glob.glob(os.path.join(folder, '*')) if os.path.isfile(f)]
+    old = [f for f in glob.glob(os.path.join(folder, '*'))
+           if os.path.isfile(f) and (names is None or os.path.basename(f) in names)]
     if old:
         prev = os.path.join(folder, 'previous_versions', time.strftime('%Y%m%d_%H%M%S'))
         os.makedirs(prev)
@@ -146,7 +171,10 @@ def main():
     ap.add_argument('--networks', help='networks table, to find the workbook folder as the other sections do')
     ap.add_argument('--out_dir', help='folder with main_comparison.xlsx')
     ap.add_argument('--main_comparison', help='default: <out_dir>/main_comparison.xlsx')
+    ap.add_argument('--draw', nargs='+', metavar='CATEGORY=N',
+                    help='use the N-th scan of a category\'s draw order as its example instead of the first, e.g. B=3')
     args = ap.parse_args()
+    draws = parse_draws(args.draw)
 
     folder = args.out_dir or (default_out_dir(args.networks) if args.networks else None)
     if not folder and not args.main_comparison:
@@ -154,7 +182,7 @@ def main():
     main_wb = args.main_comparison or os.path.join(folder, 'main_comparison.xlsx')
     out = os.path.join(folder or os.path.dirname(os.path.abspath(main_wb)), SUBFOLDER)
 
-    counts, examples, order = select(main_wb)
+    counts, examples, order = select(main_wb, draws)
     prepare_folder(out)
     write(os.path.join(out, WORKBOOK), counts, examples, order)
     pd.set_option('display.width', 250)

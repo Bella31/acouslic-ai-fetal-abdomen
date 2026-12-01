@@ -7,7 +7,8 @@ the predictions files of the main comparison (found through the networks table, 
 and the frames themselves from the .mha scans. Needs the scans and the predictions files, not a GPU.
 
 Rows: A-C are Optimal-included scans (the prediction of the model of the scan's fold); D-E are
-Suboptimal-only scans (the prediction of the fold model given in the examples sheet).
+Suboptimal-only scans (the prediction of the fold model given in the examples sheet). Each row is the first
+scan of its category's draw order, unless --draw names another position (e.g. --draw B=3).
 Reference frame: the middle frame of the longest run of consecutive frames annotated optimal (A-C) or
 suboptimal (D-E); for an even run length, the lower of the two middle frames.
 Display: each row is cropped to the bounding box of the pixels above zero in any frame of its scan.
@@ -19,11 +20,14 @@ Checks; any failure stops before drawing:
   - category C: no frame of the One-step top-5 is annotated optimal
 
     python -m part1_frame_classification.scripts.paper_evaluation.make_qualitative_figure \
-        --networks <subject_disjoint_manifest.csv> --out_dir <folder with main_comparison.xlsx>
+        --networks <subject_disjoint_manifest.csv> --out_dir <folder with main_comparison.xlsx> [--draw B=3]
+        [--tag B3_preview]
 
 Writes in <out_dir>/qualitative/ (existing files are moved to previous_versions/ first):
 qualitative_examples.xlsx, FigureS3.pdf, FigureS3.png (300 dpi) and qualitative_figure_panels.xlsx (one row
 per panel: scan, fold, column, frame, annotation, shortlist, source file).
+--tag adds _<tag> to these names (FigureS3_B3_preview.pdf, qualitative_figure_panels_B3_preview.xlsx, ...) and
+leaves the other files in qualitative/ in place; only earlier files with the same tagged names are moved.
 """
 
 import argparse
@@ -52,6 +56,14 @@ EXPECTED_WFSS = {('opt', 'optimal'): 1.0, ('opt', 'suboptimal'): 0.6, ('opt', 'i
                  ('subopt', 'suboptimal'): 1.0, ('subopt', 'irrelevant'): 0.0}
 FIGURE = 'FigureS3'
 PANELS = 'qualitative_figure_panels.xlsx'
+
+
+def tagged(name, tag):
+    """name with _tag before the extension; name unchanged without a tag."""
+    if not tag:
+        return name
+    base, ext = os.path.splitext(name)
+    return '%s_%s%s' % (base, tag, ext)
 
 
 def frame_list(value):
@@ -141,7 +153,7 @@ def collect(examples, files, labels_df, scan_dir):
     return rows, pd.DataFrame(panels, columns=cols)
 
 
-def draw(rows, out):
+def draw(rows, out, figure_name=FIGURE):
     h, w = rows[0][3][0][rows[0][4]].shape
     fig, axes = plt.subplots(len(rows), len(COLUMNS), squeeze=False,
                              figsize=(7.0, len(rows) * 7.0 / len(COLUMNS) * h / float(w) + 0.6))
@@ -161,8 +173,8 @@ def draw(rows, out):
                 ax.set_ylabel('%s\n%s' % (cat, C.COHORT_LABEL[cohort]), fontsize=7.5, rotation=0, ha='right',
                               va='center', labelpad=6)
     fig.tight_layout(h_pad=0.6, w_pad=0.4)
-    fig.savefig(os.path.join(out, FIGURE + '.pdf'), bbox_inches='tight')
-    fig.savefig(os.path.join(out, FIGURE + '.png'), dpi=300, bbox_inches='tight')
+    fig.savefig(os.path.join(out, figure_name + '.pdf'), bbox_inches='tight')
+    fig.savefig(os.path.join(out, figure_name + '.png'), dpi=300, bbox_inches='tight')
     plt.close(fig)
 
 
@@ -175,27 +187,35 @@ def main():
     ap.add_argument('--scan_dir', default=C.DEFAULT_SCAN_DIR, help='folder of the full .mha scans')
     ap.add_argument('--labels_path', default=C.DEFAULT_LABELS,
                     help='frame-level labels CSV with every frame (Filename, Frame, Label)')
+    ap.add_argument('--draw', nargs='+', metavar='CATEGORY=N',
+                    help='use the N-th scan of a category\'s draw order as its example instead of the first, e.g. B=3')
+    ap.add_argument('--tag', help='add _<tag> to the output names (e.g. B3_preview) and leave the other files '
+                                  'in qualitative/ in place')
     args = ap.parse_args()
+    draws = Q.parse_draws(args.draw)
+    if args.tag is not None and not re.match(r'^[A-Za-z0-9_-]+$', args.tag):
+        ap.error('--tag may contain letters, digits, _ and - only')
+    wb_name, fig_name, panels_name = (tagged(n, args.tag) for n in (Q.WORKBOOK, FIGURE, PANELS))
 
     folder = args.out_dir or C.default_out_dir(args.networks)
     main_wb = args.main_comparison or os.path.join(folder, 'main_comparison.xlsx')
     out = os.path.join(folder, Q.SUBFOLDER)
 
-    counts, examples, order = Q.select(main_wb)
+    counts, examples, order = Q.select(main_wb, draws)
     examples = examples.sort_values('category').reset_index(drop=True)
     files = prediction_files(args.networks, args.log_dir)
     labels_df = pd.read_csv(args.labels_path)
     rows, panels = collect(examples, files, labels_df, args.scan_dir)
 
-    Q.prepare_folder(out)
-    Q.write(os.path.join(out, Q.WORKBOOK), counts, examples, order)
-    draw(rows, out)
-    panels.to_excel(os.path.join(out, PANELS), index=False)
+    Q.prepare_folder(out, [wb_name, fig_name + '.pdf', fig_name + '.png', panels_name] if args.tag else None)
+    Q.write(os.path.join(out, wb_name), counts, examples, order)
+    draw(rows, out, fig_name)
+    panels.to_excel(os.path.join(out, panels_name), index=False)
     pd.set_option('display.width', 250)
     print(counts.to_string(index=False))
     print()
     print(panels[['category', 'scan', 'fold', 'column', 'frame', 'annotation']].to_string(index=False))
-    print('\nwrote %s, %s.pdf, %s.png and %s in %s' % (Q.WORKBOOK, FIGURE, FIGURE, PANELS, out))
+    print('\nwrote %s, %s.pdf, %s.png and %s in %s' % (wb_name, fig_name, fig_name, panels_name, out))
 
 
 if __name__ == '__main__':
